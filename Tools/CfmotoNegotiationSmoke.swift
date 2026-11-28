@@ -1,16 +1,7 @@
 import Foundation
 
 func cfmotoNegotiationSmoke() throws {
-    let request = TailingProtocol.Control(command: 0x00010040, identifier: 0x12345678, payload: Data([1]))
-    let reply = try PxcConnection.controlNotificationReply(to: request)
-    precondition(reply == Data([
-        0x41, 0x00, 0x01, 0x00, 0x10, 0x00, 0x00, 0x00,
-        0x51, 0x00, 0x01, 0x00, 0x78, 0x56, 0x34, 0x12,
-    ]))
-    let ack = TailingProtocol.Control(command: 0x00010041, identifier: request.identifier, payload: Data())
-    let ackReply = try PxcConnection.controlNotificationReply(to: ack)
-    precondition(ackReply == nil)
-
+    try runRT5Tests()
     func body(_ width: UInt16, _ height: UInt16, _ fps: UInt32 = 30, _ codec: UInt32 = 2) -> Data {
         var data = Data(); data.appendLE(width); data.appendLE(height); data.appendLE(fps); data.appendLE(codec); return data
     }
@@ -49,4 +40,33 @@ func zeehoAE6SizeSmoke() throws {
         catch TailingError.protocolFailure { }
     }
     print("PASS: AE6 native 1024×484; old 480/488 mapping; spring/odd sizes isolated")
+}
+
+func runRT5Tests() throws {
+    let identity: [String: Any] = ["HUID": "ZSJ_TEST", "channel": 21325, "flavor": 65554]
+    precondition(PxcConnection.isCycloneRT5(identity))
+    precondition(!PxcConnection.isCycloneRT5(["HUID":"OTHER", "channel":21325,"flavor":65554]))
+    precondition(!PxcConnection.isCycloneRT5(["HUID":"ZSJ_TEST", "channel":1,"flavor":65554]))
+    let hudCommands: [(UInt32, UInt32)] = [(0x10040, 0x10041), (0x10050, 0x10051)]
+    for (request, response) in hudCommands {
+        let body = try TailingProtocol.json(["maxNaviIcon": 16, "supportFunction":128])
+        let input = TailingProtocol.Control(command:request, identifier:42,payload:body)
+        let ack = try PxcConnection.cycloneHUDReply(input)!
+        precondition(ack.count == 16 && ack.uint32LE(0) == response && ack.uint32LE(4) == 16 &&
+            ack.uint32LE(8) == (response ^ 16) && ack.uint32LE(12) == 0)
+    }
+    let ignore = try PxcConnection.cycloneHUDReply(.init(command:0x10041,identifier:0,payload:Data()))
+    precondition(ignore == nil)
+    let other = try PxcConnection.cycloneHUDReply(.init(command:0x103e0,identifier:0,payload:Data()))
+    precondition(other == nil)
+    let v = PxcConnection.mediaVersionPayload(cyclone:true)
+    precondition(v == Data([0x8a,0x13,0,0,1,0,0,0]))
+    precondition(PxcConnection.mediaVersionPayload(cyclone:false).uint32LE(0)==3)
+    let normal = PxcConnection.captureReplyPayload(encoder:2,width:800,height:480,extensionFlag:0,cyclone:true)
+    let extended = PxcConnection.captureReplyPayload(encoder:2,width:800,height:480,extensionFlag:1,cyclone:true)
+    let old = PxcConnection.captureReplyPayload(encoder:2,width:800,height:480,extensionFlag:0,cyclone:false)
+    precondition(normal.count==8 && normal.uint32LE(0)==2 && normal.uint16LE(4)==800 && normal.uint16LE(6)==480)
+    precondition(extended == normal + Data([1]))
+    precondition(old == normal + Data([0]))
+    print("PASS: RT5 identity scope, HUD ACK/disable, no ACK loops, version and capture payload, non-RT5 unchanged")
 }

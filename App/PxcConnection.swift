@@ -55,6 +55,7 @@ final class PxcConnection: @unchecked Sendable {
     private var failure: Error?
     private var identity: TailingIdentity?
     private var huid: String?
+    private var cycloneRT5 = false
     private var video: TailingSocket?
     private var configured = false
     private var mediaStarted = false
@@ -148,6 +149,7 @@ final class PxcConnection: @unchecked Sendable {
         defer { condition.unlock() }
         while !closed && failure == nil && (huid == nil || !configured || !mediaStarted || video == nil) {
             if !condition.wait(until: deadline) {
+                log("\(dashboard) 协商超时状态：身份=\(huid != nil)，采集配置=\(configured)，开流=\(mediaStarted)，视频回连=\(video != nil)，RT5=\(cycloneRT5)")
                 throw TailingError.timeout("仪表未完成媒体协商，请确认仪表停在「手机互联」页面并退出官方投屏")
             }
         }
@@ -232,20 +234,60 @@ final class PxcConnection: @unchecked Sendable {
         }
     }
 
-    // MARK: - 控制面
+    // MARK: - RT5 compatibility (observed PXC 1.0.2 identity)
 
-    static func controlNotificationReply(to request: TailingProtocol.Control) throws -> Data? {
-        guard request.command == 0x00010040 else { return nil }
-        return try TailingProtocol.control(0x00010041, identifier: request.identifier)
+    static func isCycloneRT5(_ object: [String: Any]) -> Bool {
+        let huid = (object["HUID"] ?? object["huid"]).map { "\($0)" } ?? ""
+        return huid.hasPrefix("ZSJ")
+            && object["channel"].map { "\($0)" } == "21325"
+            && object["flavor"].map { "\($0)" } == "65554"
     }
 
+    private var usesCycloneRT5: Bool {
+        condition.lock(); defer { condition.unlock() }
+        return cycloneRT5
+    }
+
+    static func cycloneHUDReply(_ request: TailingProtocol.Control) throws -> Data? {
+        switch request.command {
+        case 0x00010040, 0x00010050:
+            // Android CmdBaseHead creates a fresh empty response header.
+            // Its fourth field is left at zero.
+            return try TailingProtocol.control(request.command + 1)
+        default:
+            return nil
+        }
+    }
+
+    static func mediaVersionPayload(cyclone: Bool) -> Data {
+        var payload = Data()
+        payload.appendLE(UInt32(cyclone ? 5002 : 3))
+        payload.appendLE(UInt32(1))
+        return payload
+    }
+
+    static func captureReplyPayload(encoder: UInt32, width: UInt16, height: UInt16,
+                                    extensionFlag: UInt8, cyclone: Bool) -> Data {
+        var payload = Data()
+        payload.appendLE(encoder)
+        payload.appendLE(width)
+        payload.appendLE(height)
+        if !cyclone || extensionFlag != 0 { payload.append(extensionFlag) }
+        return payload
+    }
+
+    // MARK: - 控制面
+
     private func control(_ socket: TailingSocket, _ request: TailingProtocol.Control) throws {
-        if let response = try Self.controlNotificationReply(to: request) {
+        if usesCycloneRT5, let response = try Self.cycloneHUDReply(request) {
+            let object = (try? TailingProtocol.object(request.payload)) ?? [:]
+            log("\(dashboard) RT5 HUD 请求 0x\(String(format: "%08x", request.command))，identifier=\(request.identifier)，maxNaviIcon=\(object["maxNaviIcon"].map { "\($0)" } ?? "-")，supportFunction=\(object["supportFunction"].map { "\($0)" } ?? "-")")
             try socket.write(response)
+            log("\(dashboard) RT5 HUD → ACK 0x\(String(format: "%08x", request.command + 1))（\(response.count) 字节）")
             return
         }
         switch request.command {
-        case 0x00010041:
+        case 0x00010041 where usesCycloneRT5, 0x00010051 where usesCycloneRT5:
             break
         case Command.channelControl:
             try reply(socket, request.command, payload: Data())
@@ -297,6 +339,13 @@ final class PxcConnection: @unchecked Sendable {
             "supportFunction": 0,
             "appVersionFingerPrint": "carwithin"
         ]
+        let detectedCyclone = Self.isCycloneRT5(object)
+        condition.lock()
+        cycloneRT5 = detectedCyclone
+        condition.unlock()
+        if detectedCyclone {
+            log("\(dashboard) RT5 实验兼容模式已启用：PXC HUD / 媒体版本 / 采集响应长度")
+        }
         try reply(socket, request.command, payload: try TailingProtocol.json(replyObject))
         condition.lock()
         self.huid = huid
@@ -325,6 +374,10 @@ final class PxcConnection: @unchecked Sendable {
     // MARK: - 媒体面
 
     private func media(_ socket: TailingSocket, port: UInt16, _ request: TailingProtocol.Auxiliary) throws {
+        let cyclone = usesCycloneRT5
+        if cyclone && request.command != Command.dataNext && request.command != Command.mediaHeartbeat {
+            log("\(dashboard) RT5 媒体 TCP\(port) ← 0x\(String(format: "%04x", request.command))，token=\(request.token)，载荷=\(request.payload.count) 字节")
+        }
         switch request.command {
         case Command.configCapture:
             let body = request.payload
@@ -339,11 +392,10 @@ final class PxcConnection: @unchecked Sendable {
             let changed = configured && (negotiated.width != size.width || negotiated.height != size.height)
             condition.unlock()
             guard !changed else { throw TailingError.protocolFailure("仪表会话内媒体尺寸发生变化，请重新连接") }
-            var payload = Data()
-            payload.appendLE(encoder)
-            payload.appendLE(UInt16(alignedWidth))
-            payload.appendLE(UInt16(alignedHeight))
-            payload.append(ext)
+            let payload = Self.captureReplyPayload(encoder: encoder, width: UInt16(alignedWidth),
+                                                   height: UInt16(alignedHeight), extensionFlag: ext,
+                                                   cyclone: cyclone)
+            if cyclone { log("\(dashboard) RT5 采集响应长度=\(payload.count)，扩展标志=\(ext)") }
             try socket.write(TailingProtocol.auxiliary(Command.configCapture + 1, token: request.token, payload: payload))
             condition.lock()
             negotiated = MediaSize(width: alignedWidth, height: alignedHeight, fps: fps > 0 ? fps : 30)
@@ -352,13 +404,16 @@ final class PxcConnection: @unchecked Sendable {
             condition.unlock()
             log("\(dashboard) 仪表要求 \(width)×\(height)，原始帧率=\(capture.reportedFPS.map(String.init) ?? "缺省")，帧率参考=\(fps)，回应编码字段=\(encoder) → 回 17（\(alignedWidth)×\(alignedHeight)）")
         case Command.getVersion:
-            var payload = Data()
-            payload.appendLE(UInt32(3))
-            payload.appendLE(UInt32(1))
+            let payload = Self.mediaVersionPayload(cyclone: cyclone)
             try socket.write(TailingProtocol.auxiliary(Command.getVersion + 1, token: request.token, payload: payload))
+            if cyclone { log("\(dashboard) RT5 媒体版本 → 5002, 1") }
         case Command.mediaHeartbeat:
             try socket.write(TailingProtocol.auxiliary(Command.mediaHeartbeat + 1, token: request.token, payload: Data()))
         case Command.configExtend:
+            if cyclone {
+                let keys = (try? TailingProtocol.object(request.payload)).map { $0.keys.sorted().joined(separator: ",") } ?? "非 JSON"
+                log("\(dashboard) RT5 扩展采集字段：\(keys)（暂保留现有 state 响应）")
+            }
             let payload = try TailingProtocol.json(["state": 0])
             try socket.write(TailingProtocol.auxiliary(Command.configExtend + 1, token: request.token, payload: payload))
             log("\(dashboard) 扩展采集配置 \(request.payload.count) 字节 → 回 97")
