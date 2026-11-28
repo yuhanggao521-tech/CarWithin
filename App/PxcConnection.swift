@@ -234,8 +234,19 @@ final class PxcConnection: @unchecked Sendable {
 
     // MARK: - 控制面
 
+    static func controlNotificationReply(to request: TailingProtocol.Control) throws -> Data? {
+        guard request.command == 0x00010040 else { return nil }
+        return try TailingProtocol.control(0x00010041, identifier: request.identifier)
+    }
+
     private func control(_ socket: TailingSocket, _ request: TailingProtocol.Control) throws {
+        if let response = try Self.controlNotificationReply(to: request) {
+            try socket.write(response)
+            return
+        }
         switch request.command {
+        case 0x00010041:
+            break
         case Command.channelControl:
             try reply(socket, request.command, payload: Data())
         case Command.channelData:
@@ -354,8 +365,12 @@ final class PxcConnection: @unchecked Sendable {
         case Command.dataStart:
             condition.lock()
             guard configured else { condition.unlock(); throw TailingError.protocolFailure("仪表在媒体配置前请求开流") }
-            mediaStarted = true; condition.broadcast(); condition.unlock()
+            condition.unlock()
             try socket.write(TailingProtocol.auxiliary(Command.dataStart + 1, token: request.token, payload: Data()))
+            condition.lock()
+            mediaStarted = true
+            condition.broadcast()
+            condition.unlock()
             log("\(dashboard) 仪表要求开流，已回 113（等待仪表逐帧拉画面）")
         case Command.dataNext:
             condition.lock()

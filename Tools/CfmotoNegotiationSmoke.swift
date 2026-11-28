@@ -1,6 +1,16 @@
 import Foundation
 
 func cfmotoNegotiationSmoke() throws {
+    let request = TailingProtocol.Control(command: 0x00010040, identifier: 0x12345678, payload: Data([1]))
+    let reply = try PxcConnection.controlNotificationReply(to: request)
+    precondition(reply == Data([
+        0x41, 0x00, 0x01, 0x00, 0x10, 0x00, 0x00, 0x00,
+        0x51, 0x00, 0x01, 0x00, 0x78, 0x56, 0x34, 0x12,
+    ]))
+    let ack = TailingProtocol.Control(command: 0x00010041, identifier: request.identifier, payload: Data())
+    let ackReply = try PxcConnection.controlNotificationReply(to: ack)
+    precondition(ackReply == nil)
+
     func body(_ width: UInt16, _ height: UInt16, _ fps: UInt32 = 30, _ codec: UInt32 = 2) -> Data {
         var data = Data(); data.appendLE(width); data.appendLE(height); data.appendLE(fps); data.appendLE(codec); return data
     }

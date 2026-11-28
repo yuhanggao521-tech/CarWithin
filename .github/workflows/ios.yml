@@ -1,0 +1,48 @@
+name: iOS build and tests
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      TDS_BUNDLE_IDENTIFIER: com.hanlinzhou.SameDeviceCarPlayPoC
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Xcode
+        run: xcodebuild -version
+      - name: Run unit tests
+        run: bash Tools/test.sh
+      - name: Run PXC and instrument regression checks
+        run: bash Tools/test_tailing.sh
+      - name: Build unsigned arm64 app
+        run: |
+          python3 Tools/generate_project.py
+          xcodebuild -project TDSCarKit.xcodeproj -scheme TDSCarKit \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/source CODE_SIGNING_ALLOWED=NO \
+            PRODUCT_BUNDLE_IDENTIFIER="$TDS_BUNDLE_IDENTIFIER" ARCHS=arm64
+      - name: Package unsigned IPA
+        run: |
+          app=build/source/Build/Products/Release-iphoneos/TDSCarKit.app
+          test -f "$app/Info.plist"
+          test -f "$app/TDSCarKit"
+          for name in private.x963 leaf.cer certificate.p7b; do
+            test -z "$(find "$app" -iname "$name" -print)"
+          done
+          mkdir -p build/ipa/Payload
+          ditto "$app" build/ipa/Payload/TDSCarKit.app
+          (cd build/ipa && zip -qry ../CarWithin-unsigned.ipa Payload)
+          unzip -tq build/CarWithin-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CarWithin-unsigned-ipa
+          path: build/CarWithin-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
