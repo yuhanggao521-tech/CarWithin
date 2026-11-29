@@ -205,6 +205,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     private let cfmotoCard = UIStackView()
     private let cfmotoCardStatus = UILabel()
+    private let cfmotoCardTitle = UILabel()
+    private var cfmotoCardInstructions: UILabel?
     private let cfmotoStatus = StatusLabel()
     private let cfmotoAddressField = UITextField()
     private let instrumentAutoStartSwitch = UISwitch()
@@ -214,9 +216,15 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var instrumentAutoStartGeneration = UUID()
 
     /// 春风 5 寸 / 6.2 寸共用地址与端口，只有画面规格不同。
+    private static let rt5Address = "192.168.13.1"
+    private var pxcTargetAddress: String {
+        if outputMode == .cycloneRT5 { return Self.rt5Address }
+        return (cfmotoAddressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var cfmotoProfile: CfmotoProfile? {
         switch outputMode {
-        case .cfmoto5: return .fiveInch
+        case .cfmoto5, .cycloneRT5: return .fiveInch
         case .cfmoto62: return .sixInch
         default: return nil
         }
@@ -277,9 +285,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private let headUnitOutput = ChoiceMenu(items: HeadUnitOutput.menuOrder.map(\.title))
     private enum HeadUnitOutput: Int {
         // Persisted in headUnitOutputV2. Append new modes after existing values.
-        case browser, carLife, airPlay, tailing, ninebot, zeeho, ninebotSeven, ninebot43, zeehoSEPlus, zeehoAE2, cfmoto5, cfmoto62, cfmoto700MT, cfmoto800MT, cfmoto675SRR, benelliTRK, vogeDS800X, zontes368E, zontes368G, zontes703RR, qjSRT550, kove625X, moriniXCape1200, kove450Rally, kove800X, shouqu, zeehoAE4i, koveInstrument
+        case browser, carLife, airPlay, tailing, ninebot, zeeho, ninebotSeven, ninebot43, zeehoSEPlus, zeehoAE2, cfmoto5, cfmoto62, cfmoto700MT, cfmoto800MT, cfmoto675SRR, benelliTRK, vogeDS800X, zontes368E, zontes368G, zontes703RR, qjSRT550, kove625X, moriniXCape1200, kove450Rally, kove800X, shouqu, zeehoAE4i, koveInstrument, cycloneRT5
         // Display order is independent of the persisted raw values above.
-        static let menuOrder: [Self] = [.browser, .carLife, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .zeeho, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto675SRR, .shouqu, .benelliTRK, .vogeDS800X, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .koveInstrument, .moriniXCape1200, .kove450Rally, .kove800X]
+        static let menuOrder: [Self] = [.browser, .carLife, .airPlay, .ninebot43, .ninebot, .ninebotSeven, .tailing, .zeeho, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i, .cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto675SRR, .cycloneRT5, .shouqu, .benelliTRK, .vogeDS800X, .zontes368E, .zontes368G, .zontes703RR, .qjSRT550, .kove625X, .koveInstrument, .moriniXCape1200, .kove450Rally, .kove800X]
         var menuIndex: Int { Self.menuOrder.firstIndex(of: self)! }
         var title: String {
             switch self {
@@ -294,6 +302,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             case .zeeho: return CWL("极核 6.2 寸")
             case .zeehoSEPlus: return CWL("极核 SE+ 5/5.5 寸")
             case .zeehoAE2: return CWL("极核 AE2 Pro 5 寸")
+            case .cycloneRT5: return CWL("赛科龙 RT5")
             case .cfmoto5: return CWL("春风 5 寸")
             case .cfmoto62: return CWL("春风 6.2 寸")
             default: return motorcycleProfile?.menuTitle ?? ""
@@ -336,7 +345,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             default: return nil
             }
         }
-        var cfmoto: Bool { self == .cfmoto5 || self == .cfmoto62 }
+        var cfmoto: Bool { self == .cfmoto5 || self == .cfmoto62 || self == .cycloneRT5 }
         var usesInstrumentWiFi: Bool { motorcycleProfile != nil || cfmoto || self == .tailing || zeehoProfile != nil || ninebotMode != nil }
     }
     private var airPlayStreamID: UUID?
@@ -607,8 +616,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         zeehoCard.addArrangedSubview(zeehoSettings)
         stack.addArrangedSubview(zeehoCard)
 
-        configureConnectionCard(cfmotoCard, title: "春风仪表连接", symbol: "scooter", color: .systemBlue,
-            instructions: "让 iPhone 加入春风仪表 Wi-Fi，打开仪表投屏后启动 CarPlay。春风使用独立 PXC 会话（TCP 10920/10921/10922 + 10930 通知），由仪表回连后再逐帧拉画面。", status: cfmotoCardStatus)
+        cfmotoCardInstructions = configureConnectionCard(cfmotoCard, title: "春风仪表连接", symbol: "scooter", color: .systemBlue,
+            instructions: "让 iPhone 加入春风仪表 Wi-Fi，打开仪表投屏后启动 CarPlay。春风使用独立 PXC 会话（TCP 10920/10921/10922 + 10930 通知），由仪表回连后再逐帧拉画面。", status: cfmotoCardStatus, titleLabel: cfmotoCardTitle)
         let cfmotoSettings = UIButton(type: .system)
         cfmotoSettings.configuration = .tinted()
         cfmotoSettings.configuration?.title = CWL("连接设置")
@@ -1184,13 +1193,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     @discardableResult
     private func configureConnectionCard(_ card: UIStackView, title: String, symbol: String, color: UIColor,
-                                         instructions: String, status: UILabel) -> UILabel {
+                                         instructions: String, status: UILabel, titleLabel: UILabel = UILabel()) -> UILabel {
         configureOutputCard(card)
         let icon = UIImageView(image: UIImage(systemName: symbol))
         icon.tintColor = color
         icon.contentMode = .scaleAspectFit
         icon.widthAnchor.constraint(equalToConstant: 22).isActive = true
-        let titleLabel = UILabel()
         titleLabel.text = title
         titleLabel.font = .preferredFont(forTextStyle: .headline)
         titleLabel.adjustsFontForContentSizeCategory = true
@@ -1242,8 +1250,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         if !running { updateNinebotStatus("等待启动 CarPlay · 仪表 IP：\(activeNinebotAddressField.text ?? "")") }
         motorcycleCard.isHidden = !showsLocalOutput || outputMode.motorcycleProfile == nil
         cfmotoCard.isHidden = !showsLocalOutput || !outputMode.cfmoto
+        let isRT5 = outputMode == .cycloneRT5
+        cfmotoCardTitle.text = isRT5 ? CWL("赛科龙 RT5") : CWL("春风仪表连接")
+        cfmotoCardInstructions?.text = isRT5
+            ? CWL("让 iPhone 加入 RT5 仪表 Wi-Fi，在仪表上打开「手机互联」，然后启动本机 CarPlay。")
+            : CWL("让 iPhone 加入春风仪表 Wi-Fi，打开仪表投屏后启动 CarPlay。春风使用独立 PXC 会话（TCP 10920/10921/10922 + 10930 通知），由仪表回连后再逐帧拉画面。")
         if !running {
-            updateCfmotoStatus("等待启动 CarPlay · 仪表 IP：\(cfmotoAddressField.text?.isEmpty == false ? cfmotoAddressField.text! : "自动取网关")")
+            let address = pxcTargetAddress
+            updateCfmotoStatus("等待启动 CarPlay · 仪表 IP：\(address.isEmpty ? "自动取网关" : address)")
         }
         tailingCard.isHidden = !showsLocalOutput || outputMode != .tailing
         if !running { updateTailingStatus(CWL("等待启动 CarPlay · 仪表 IP：{1}", [String(describing: tailingAddressField.text ?? "192.168.1.1")])) }
@@ -1315,7 +1329,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             config.motorcycleBluetoothID = UserDefaults.standard.string(forKey: motorcycleBluetoothKey).flatMap(UUID.init(uuidString:))
         }
         if let profile = cfmotoProfile {
-            config.cfmotoAddress = (cfmotoAddressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            config.cfmotoAddress = pxcTargetAddress
             config.cfmotoProfile = profile
         }
         if let mode = outputMode.ninebotMode {
@@ -1850,7 +1864,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
 
     private func stop(keepVehicleNavigation: Bool = false, caller: String = #function, line: Int = #line) {
-        if outputMode == .cfmoto5 || outputMode == .cfmoto62 {
+        if outputMode.cfmoto {
             log("PXC 停止来源：\(caller):\(line)")
         }
         instrumentAutoStartGeneration = UUID()
@@ -1917,7 +1931,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
     private func instrumentAutoStartEndpoint() -> (local: String, target: String, key: String)? {
         guard outputMode.cfmoto, let local = ReceiverConfiguration.wifiIPv4Address() else { return nil }
-        let typed = cfmotoAddressField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let typed = pxcTargetAddress
         guard let target = typed.isEmpty ? PxcConnection.gateway(for: local) : typed else { return nil }
         return (local, target, "\(outputMode.rawValue):\(local):\(target)")
     }
@@ -2206,7 +2220,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
     }
     private func preparePxcBackgroundVideo() {
-        guard outputMode == .cfmoto5 || outputMode == .cfmoto62 else { return }
+        guard outputMode.cfmoto else { return }
         receiver.setLocalVideoEnabled(false)
         skippedLocalVideo = true
         videoSurface.suspendForExternalOutput()
@@ -2237,6 +2251,7 @@ extension ReceiverViewController {
             (CWL("台铃"), [.tailing]),
             (CWL("极核"), [.zeeho, .zeehoSEPlus, .zeehoAE2, .zeehoAE4i]),
             (CWL("春风"), [.cfmoto5, .cfmoto62, .cfmoto700MT, .cfmoto800MT, .cfmoto675SRR]),
+            (CWL("赛科龙"), [.cycloneRT5]),
             (CWL("首驱"), [.shouqu]),
             (CWL("贝纳利"), [.benelliTRK]), (CWL("无极"), [.vogeDS800X]),
             (CWL("升仕"), [.zontes368E, .zontes368G, .zontes703RR]),
@@ -2733,7 +2748,7 @@ extension ReceiverViewController {
                     SettingsSection(CWL("图标"), [.control(CWL("CarPlay 图标大小"), icon: ("square.grid.2x2.fill", .systemPurple), iconSizeControl)])]
             }
             if let cfmoto = cfmotoProfile {
-                let name = outputMode == .cfmoto5 ? CWL("春风 5 寸") : CWL("春风 6.2 寸")
+                let name = outputMode.title
                 return [
                     SettingsSection(name, [.info(CWL("仪表画面"), "\(cfmoto.width)×\(cfmoto.height) · H.264 · PXC(TCP) · \(cfmoto.fps) FPS")]),
                     SettingsSection(CWL("图标"), [.control(CWL("CarPlay 图标大小"), icon: ("square.grid.2x2.fill", .systemPurple), iconSizeControl)])
@@ -3110,6 +3125,11 @@ extension ReceiverViewController {
                 }
                 rows.append(.note(zeehoStatus))
                 return [SettingsSection(name, footer: CWL("先在 CarWithin 点“启动本机 CarPlay”。若仪表没出画，保持 CarWithin 运行，再去极核 APP 打开仪表投屏导航。仪表出画后立刻切回或划掉极核 APP。声音由 iPhone 或蓝牙输出。"), rows)]
+            case .cycloneRT5:
+                return [SettingsSection(outputMode.title, [
+                    .info(CWL("仪表 IP 地址"), Self.rt5Address),
+                    .note(cfmotoStatus)
+                ])]
             case .cfmoto5, .cfmoto62:
                 return [SettingsSection(headUnitOutput.selectedTitle, footer: "iPhone 加入春风仪表 Wi-Fi 并开启仪表投屏，TCP 10920/10921/10922，探测 10930。留空 IP 时尝试同网段 .1，失败请填写实际仪表 IP。", [
                     .field(CWL("仪表 IP 地址"), cfmotoAddressField, placeholder: "留空尝试 .1"),
