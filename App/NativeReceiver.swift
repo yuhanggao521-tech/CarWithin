@@ -64,10 +64,10 @@ final class NativeReceiver {
     var onMotorcycleState: ((String) -> Void)?
     private let motorcycle = MotorcycleOutput(name: "motorcycle")
     private let motorcyclePXC = CfmotoOutput(name: "motorcycle-pxc")
-    func resetCfmotoEncodersForBackground() {
+    func resetCfmotoCodecsForBackground() {
         queue.async { [weak self] in
-            self?.cfmoto5.resetEncoderForBackground()
-            self?.cfmoto62.resetEncoderForBackground()
+            self?.cfmoto5.resetCodecsForBackground()
+            self?.cfmoto62.resetCodecsForBackground()
         }
     }
 

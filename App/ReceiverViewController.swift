@@ -814,7 +814,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         pictureInPicture.onFailure = { [weak self] in
             guard let self, self.running else { return }
             if UIApplication.shared.applicationState == .background {
-                if !self.keepAlive.isRunning { self.stop() }
+                if self.keepAlive.isRunning { self.preparePxcBackgroundVideo() }
+                else { self.stop() }
             } else {
                 self.statusLabel.text = CWL("画中画未开启，可点「画中画」重试")
             }
@@ -822,7 +823,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         pictureInPicture.onStopped = { [weak self] in
             guard let self, self.running else { return }
             if UIApplication.shared.applicationState == .background {
-                if !self.keepAlive.isRunning { self.stop() }
+                if self.keepAlive.isRunning { self.preparePxcBackgroundVideo() }
+                else { self.stop() }
             } else {
                 self.resumeLocalVideo()
             }
@@ -2192,15 +2194,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         updateCheckTask?.cancel()
         receiverBrowser.stop()
         guard running else { return }
-        if outputMode == .cfmoto5 || outputMode == .cfmoto62 {
-            receiver.resetCfmotoEncodersForBackground()
-            if pictureInPictureTiming.selectedSegmentIndex == 0 && !pictureInPicture.isActive {
-                receiver.setLocalVideoEnabled(false)
-                skippedLocalVideo = true
-                videoSurface.suspendForExternalOutput()
-                log("PXC 后台：已暂停手机预览，仪表输出继续运行")
-            }
-        }
+        if !pictureInPicture.canKeepSessionInBackground { preparePxcBackgroundVideo() }
         // willResignActive may have failed to start it (e.g. the session was busy); try once more
         // before deciding the session cannot survive in the background.
         if keepAliveSwitch.isOn, !keepAlive.isRunning, keepAlive.start() { log(CWL("后台保持在进入后台时重试成功")) }
@@ -2210,6 +2204,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             log(CWL("App 已进入后台且没有画中画或后台保持，iOS 会挂起 App，已停止 CarPlay"))
             stop()
         }
+    }
+    private func preparePxcBackgroundVideo() {
+        guard outputMode == .cfmoto5 || outputMode == .cfmoto62 else { return }
+        receiver.setLocalVideoEnabled(false)
+        skippedLocalVideo = true
+        videoSurface.suspendForExternalOutput()
+        receiver.resetCfmotoCodecsForBackground()
+        log("PXC 后台：手机预览已暂停，仪表编解码会话等待关键帧恢复")
     }
     @objc private func copyLog() { UIPasteboard.general.string = lines.joined(separator: "\n") }
     private func log(_ message: String) {

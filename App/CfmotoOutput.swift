@@ -66,9 +66,9 @@ final class CfmotoOutput {
         session?.append(data, keyframe: keyframe)
     }
 
-    func resetEncoderForBackground() {
+    func resetCodecsForBackground() {
         guard let session else { return }
-        queue.async { session.resetEncoderForBackground() }
+        queue.async { session.resetCodecsForBackground() }
     }
 
     func stop() {
@@ -387,12 +387,21 @@ final class CfmotoOutput {
             }
         }
 
-        func resetEncoderForBackground() {
+        func resetCodecsForBackground() {
             guard active else { return }
+            decoder?.invalidate()
+            decoder = nil
+            waitingForIDR = true
             encoder?.invalidate()
             encoder = nil
             lastKeyframe = -.infinity
-            lock.withLock { encoded = nil }
+            lock.withLock {
+                decoded = nil
+                decodeError = nil
+                encoded = nil
+            }
+            // Keep the last decoded image available for outstanding instrument pulls.
+            requestKeyframe()
         }
 
         private func fittedImage(_ image: CVPixelBuffer) throws -> CVPixelBuffer {
