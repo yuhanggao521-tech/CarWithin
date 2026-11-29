@@ -2194,6 +2194,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         guard running else { return }
         if outputMode == .cfmoto5 || outputMode == .cfmoto62 {
             receiver.resetCfmotoEncodersForBackground()
+            if pictureInPictureTiming.selectedSegmentIndex == 0 && !pictureInPicture.isActive {
+                receiver.setLocalVideoEnabled(false)
+                skippedLocalVideo = true
+                videoSurface.suspendForExternalOutput()
+                log("PXC 后台：已暂停手机预览，仪表输出继续运行")
+            }
         }
         // willResignActive may have failed to start it (e.g. the session was busy); try once more
         // before deciding the session cannot survive in the background.
