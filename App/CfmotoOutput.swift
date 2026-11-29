@@ -66,6 +66,11 @@ final class CfmotoOutput {
         session?.append(data, keyframe: keyframe)
     }
 
+    func resetEncoderForBackground() {
+        guard let session else { return }
+        queue.async { session.resetEncoderForBackground() }
+    }
+
     func stop() {
         guard let previous = session else { return }
         session = nil
@@ -380,6 +385,14 @@ final class CfmotoOutput {
                     return nil
                 }
             }
+        }
+
+        func resetEncoderForBackground() {
+            guard active else { return }
+            encoder?.invalidate()
+            encoder = nil
+            lastKeyframe = -.infinity
+            lock.withLock { encoded = nil }
         }
 
         private func fittedImage(_ image: CVPixelBuffer) throws -> CVPixelBuffer {

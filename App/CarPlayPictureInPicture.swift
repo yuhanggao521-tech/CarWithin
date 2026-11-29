@@ -55,7 +55,10 @@ final class CarPlayPictureInPicture: NSObject {
     /// deciding whether a session without silent audio can survive in the background.
     func awaitAutomaticStart() {
         guard let controller, controller.canStartPictureInPictureAutomaticallyFromInline,
-              !isStarting, !isActive, !awaitingSystemStart, surface.isReadyForPictureInPicture else { return }
+              !isStarting, !isActive, !awaitingSystemStart else { return }
+        let sourceReady = surface.isReadyForPictureInPicture
+        onLog?("自动画中画：离开前台时画面就绪=\(sourceReady)，系统允许启动=\(controller.isPictureInPicturePossible)")
+        guard sourceReady else { return }
         waitingForReadiness = false
         awaitingSystemStart = true
         setStartDeadline(after: 4, message: CWL("iOS 未自动开启画中画，请检查系统的自动画中画设置"))

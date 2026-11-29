@@ -2192,6 +2192,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         updateCheckTask?.cancel()
         receiverBrowser.stop()
         guard running else { return }
+        if outputMode == .cfmoto5 || outputMode == .cfmoto62 {
+            receiver.resetCfmotoEncodersForBackground()
+        }
         // willResignActive may have failed to start it (e.g. the session was busy); try once more
         // before deciding the session cannot survive in the background.
         if keepAliveSwitch.isOn, !keepAlive.isRunning, keepAlive.start() { log(CWL("后台保持在进入后台时重试成功")) }
