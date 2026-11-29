@@ -1193,12 +1193,13 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     @discardableResult
     private func configureConnectionCard(_ card: UIStackView, title: String, symbol: String, color: UIColor,
-                                         instructions: String, status: UILabel, titleLabel: UILabel = UILabel()) -> UILabel {
+                                         instructions: String, status: UILabel, titleLabel suppliedTitleLabel: UILabel? = nil) -> UILabel {
         configureOutputCard(card)
         let icon = UIImageView(image: UIImage(systemName: symbol))
         icon.tintColor = color
         icon.contentMode = .scaleAspectFit
         icon.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        let titleLabel = suppliedTitleLabel ?? UILabel()
         titleLabel.text = title
         titleLabel.font = .preferredFont(forTextStyle: .headline)
         titleLabel.adjustsFontForContentSizeCategory = true
