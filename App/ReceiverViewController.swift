@@ -1847,7 +1847,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
     }
 
-    private func stop(keepVehicleNavigation: Bool = false) {
+    private func stop(keepVehicleNavigation: Bool = false, caller: String = #function, line: Int = #line) {
+        if outputMode == .cfmoto5 || outputMode == .cfmoto62 {
+            log("PXC 停止来源：\(caller):\(line)")
+        }
         instrumentAutoStartGeneration = UUID()
         instrumentAutoStartSuppressed = instrumentAutoStartEndpoint()?.key
         if !keepVehicleNavigation {

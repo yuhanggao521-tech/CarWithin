@@ -59,6 +59,13 @@ func runRT5Tests() throws {
     precondition(ignore == nil)
     let other = try PxcConnection.cycloneHUDReply(.init(command:0x103e0,identifier:0,payload:Data()))
     precondition(other == nil)
+    let gps = try PxcConnection.cycloneOptionalServiceReply(.init(command: 0x10430, identifier: 42, payload: Data()))!
+    precondition(gps.uint32LE(0) == 0x10431 && gps.uint32LE(12) == 0)
+    let location = try TailingProtocol.object(Data(gps.dropFirst(16)))
+    precondition(location["status"] as? Bool == false)
+    let notifications = try TailingProtocol.json(["enabled": 1])
+    let notificationAck = try PxcConnection.cycloneOptionalServiceReply(.init(command: 0x10740, identifier: 42, payload: notifications))!
+    precondition(notificationAck.count == 16 && notificationAck.uint32LE(0) == 0x10741 && notificationAck.uint32LE(12) == 0)
     let v = PxcConnection.mediaVersionPayload(cyclone:true)
     precondition(v == Data([0x8a,0x13,0,0,1,0,0,0]))
     precondition(PxcConnection.mediaVersionPayload(cyclone:false).uint32LE(0)==3)

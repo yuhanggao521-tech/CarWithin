@@ -259,6 +259,21 @@ final class PxcConnection: @unchecked Sendable {
         }
     }
 
+    static func cycloneOptionalServiceReply(_ request: TailingProtocol.Control) throws -> Data? {
+        switch request.command {
+        case 0x00010430:
+            // Match the factory app when no phone location is available.
+            return try TailingProtocol.control(0x00010431, payload: Data(#"{"status":false}"#.utf8))
+        case 0x00010740:
+            if !request.payload.isEmpty {
+                guard (try? TailingProtocol.object(request.payload)) != nil else { return nil }
+            }
+            return try TailingProtocol.control(0x00010741)
+        default:
+            return nil
+        }
+    }
+
     static func mediaVersionPayload(cyclone: Bool) -> Data {
         var payload = Data()
         payload.appendLE(UInt32(cyclone ? 5002 : 3))
@@ -284,6 +299,11 @@ final class PxcConnection: @unchecked Sendable {
             log("\(dashboard) RT5 HUD 请求 0x\(String(format: "%08x", request.command))，identifier=\(request.identifier)，maxNaviIcon=\(object["maxNaviIcon"].map { "\($0)" } ?? "-")，supportFunction=\(object["supportFunction"].map { "\($0)" } ?? "-")")
             try socket.write(response)
             log("\(dashboard) RT5 HUD → ACK 0x\(String(format: "%08x", request.command + 1))（\(response.count) 字节）")
+            return
+        }
+        if usesCycloneRT5, let response = try Self.cycloneOptionalServiceReply(request) {
+            try socket.write(response)
+            log(String(format: "%@ RT5 控制应答 0x%08x（%d 字节）", dashboard, request.command + 1, response.count))
             return
         }
         switch request.command {
