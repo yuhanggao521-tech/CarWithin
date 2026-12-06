@@ -216,6 +216,31 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var instrumentAutoStartGeneration = UUID()
 
     /// 春风 5 寸 / 6.2 寸共用地址与端口，只有画面规格不同。
+    private lazy var personalRT5WiFi: PersonalRT5WiFi? = {
+        guard let url = Bundle.main.url(forResource: "PersonalRT5WiFi", withExtension: "plist"),
+              let data = try? Data(contentsOf: url),
+              let preset = try? PropertyListDecoder().decode(PersonalRT5WiFi.self, from: data),
+              !preset.ssid.isEmpty, !preset.password.isEmpty else { return nil }
+        return preset
+    }()
+
+    private struct PersonalRT5WiFi: Decodable {
+        let ssid: String
+        let password: String
+    }
+
+    private func installPersonalRT5WiFiPreset() {
+        let defaults = UserDefaults.standard
+        guard let preset = personalRT5WiFi, !defaults.bool(forKey: "didInstallPersonalRT5WiFi") else { return }
+        if WiFiPresetStore.selected() == nil {
+            WiFiPresetStore.upsert(ssid: preset.ssid, channel: 36, isOpen: false)
+        }
+        if defaults.object(forKey: "headUnitOutputV2") == nil {
+            defaults.set(HeadUnitOutput.cycloneRT5.rawValue, forKey: "headUnitOutputV2")
+        }
+        defaults.set(true, forKey: "didInstallPersonalRT5WiFi")
+    }
+
     private static let rt5Address = "192.168.13.1"
     private var pxcTargetAddress: String {
         if outputMode == .cycloneRT5 { return Self.rt5Address }
@@ -480,6 +505,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let legacyDefaults: Set<String> = ["TDS Car Kit", "CarPlays"]
         nameField.text = savedName.map { legacyDefaults.contains($0) ? "CarWithin" : $0 } ?? "CarWithin"
         ipField.text = ReceiverConfiguration.localIPv4Addresses().first
+        installPersonalRT5WiFiPreset()
         let selectedPreset = WiFiPresetStore.selected()
         ssidField.text = selectedPreset?.ssid ?? UserDefaults.standard.string(forKey: "wifiSSID")
         ssidField.addTarget(self, action: #selector(networkNameChanged), for: .editingChanged)
@@ -1495,12 +1521,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
                 passwordField.text = saved; openNetworkSwitch.isOn = saved.isEmpty
                 passwordStatus.text = WiFiCredentials.isTemporary(for: ssid)
                     ? WiFiCredentials.temporaryNotice : CWL("已读取保存的 Wi-Fi 配置")
+                return
             }
         } catch {
             if (error as NSError).domain == NSOSStatusErrorDomain,
                (error as NSError).code == Int(errSecMissingEntitlement) {
                 passwordStatus.text = CWL("当前签名无法读取钥匙串（-34018）。请手动输入 Wi-Fi 密码，密码仅在本次 App 运行期间保留。")
             } else { passwordStatus.text = CWL("无法读取已保存的密码，请重新输入。") }
+        }
+        if let preset = personalRT5WiFi, preset.ssid == ssid {
+            passwordField.text = preset.password
+            openNetworkSwitch.isOn = false
+            passwordStatus.text = CWL("已读取个人 RT5 Wi-Fi 预设")
         }
     }
     private func refreshNetworkSummary() {
